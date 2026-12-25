@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8"><title>หุ่นกู้ภัย SPIKE Prime</title>
+<meta name="claude:search" content="หน้ารวมหุ่นยนต์กู้ภัย SPIKE Prime มีสามแท็บ ลองวิ่งในสนามจำลอง 3 มิติ ดูโปรแกรมเป็นบล็อก และคู่มือต่อเป็นภาพทีละขั้น ใส่ไฟล์โปรแกรม .llsp3 ของตัวเองลองวิ่งได้">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mitr:wght@500&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#1c1633;font:500 16px Mitr,Tahoma,sans-serif}
+nav{display:flex;gap:6px;padding:8px 8px 0}
+nav button{margin-left:auto;font:inherit;min-height:44px;border:2px solid #ffcf26;border-radius:10px;background:none;color:#ffcf26;padding:4px 14px;margin-bottom:6px;cursor:pointer}
+nav a{flex:0 1 200px;min-height:44px;display:grid;place-items:center;text-align:center;border-radius:10px 10px 0 0;color:#fff;background:#3a3066;text-decoration:none;padding:4px 8px}
+nav a[aria-current=page]{background:#ffcf26;color:#1c1633}:focus-visible{outline:3px solid #fff;outline-offset:-4px}
+iframe{flex:1;width:100%;border:0;background:#fff}
+p{margin:0;padding:8px 12px;color:#fff;font-size:15px}
+#about{font:12px Tahoma,sans-serif;padding:4px 12px}
+@media(max-width:600px){nav{flex-wrap:wrap}nav button{order:-1;width:100%}nav a{flex:1}}
+</style></head><body>
+<nav aria-label="หน้า"><a href="#play">ลองวิ่ง</a><a href="#program">ดูโปรแกรม</a><a href="#build">คู่มือต่อ</a><button id="load" type="button">โหลดโปรแกรม</button></nav>
+<p id="say" role="status" hidden></p>
+<p id="about" hidden>ทำเองโดยแฟนเลโก้ ไม่ใช่ของ LEGO Group หน้านี้นับจำนวนคนเปิด แต่ไม่เก็บชื่อหรือข้อมูลส่วนตัว</p>
+<script>
+{
+const PAGES = { play: ['field.html', 'ลองวิ่ง'], program: ['program.html', 'ดูโปรแกรม'], build: ['manual.html', 'คู่มือต่อ'] }, frames = {};
+// ตัวนับคนดู ทำงานเฉพาะบนเว็บจริง (โค้ดฝั่งรับอยู่ counter/) ส่งแค่รหัสสุ่มกับชื่อปุ่ม
+const SITE = 'pureputthipong.github.io', COUNTER = 'https://spike-rescue.pureputthipong.workers.dev/', live = location.hostname === SITE;
+const code = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join(''), sid = live && code(); let vid, read = 0, told = 0;
+if (live) { try { vid = localStorage.getItem('spike-visitor'); } catch { /* เบราว์เซอร์ห้ามเก็บ */ } if (!/^[a-f0-9]{12}$/.test(vid ?? '')) { vid = code(); try { localStorage.setItem('spike-visitor', vid); } catch { /* นับเป็นคนใหม่ทุกครั้ง */ } } document.getElementById('about').hidden = false; }
+const count = (t, n) => { if (live) navigator.sendBeacon(COUNTER, JSON.stringify({ t, vid, sid, n })); };
+const listen = (name, page) => {                             // ฟังปุ่มในหน้าย่อย
+  if (name === 'play') { page.getElementById('go').addEventListener('click', () => count('play')); page.getElementById('file').addEventListener('change', () => count('own')); page.addEventListener('drop', () => count('own')); }
+  if (name === 'build') { const see = () => { read = Math.max(read, Number(page.getElementById('number').textContent) || 0); }; see(); new MutationObserver(see).observe(page.getElementById('number'), { childList: true, characterData: true, subtree: true }); }
+};
+if (live) addEventListener('visibilitychange', () => { if (document.hidden && read > told) count('page', told = read); });
+const show = () => {
+  const now = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'play';
+  if (!frames[now]) { const f = frames[now] = document.createElement('iframe'); [f.src, f.title] = PAGES[now]; f.allow = 'fullscreen'; if (live) f.onload = () => listen(now, f.contentDocument); document.getElementById('about').before(f); if (now !== 'play') count(now); }
+  for (const [k, f] of Object.entries(frames)) f.hidden = k !== now;
+  for (const a of document.querySelectorAll('nav a')) a.hash === '#' + now ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+};
+/** รวมไฟล์เป็น .zip แบบไม่บีบ files = { ชื่อ: ข้อความหรือไบต์ } คืน Uint8Array */
+function zipFiles(files) {
+  const table = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? n >>> 1 ^ 0xEDB88320 : n >>> 1; return n >>> 0; }), utf8 = new TextEncoder(), out = [], list = []; let at = 0;
+  const head = (size, fields) => { const v = new DataView(new ArrayBuffer(size)); for (const [pos, bytes, value] of fields) bytes === 4 ? v.setUint32(pos, value, true) : v.setUint16(pos, value, true); return new Uint8Array(v.buffer); };
+  const put = (to, ...parts) => { for (const p of parts) to.push(p); };
+  for (const [title, body] of Object.entries(files)) {
+    const name = utf8.encode(title), data = typeof body === 'string' ? utf8.encode(body) : body; let crc = 0xFFFFFFFF; for (const b of data) crc = table[(crc ^ b) & 255] ^ crc >>> 8; crc = (crc ^ 0xFFFFFFFF) >>> 0;
+    const same = from => [[from, 2, 20], [from + 2, 2, 0x800], [from + 8, 2, 0x5C21], [from + 10, 4, crc], [from + 14, 4, data.length], [from + 18, 4, data.length], [from + 22, 2, name.length]];   // 0x800 = ชื่อไฟล์เป็น UTF-8
+    put(list, head(46, [[0, 4, 0x02014B50], [4, 2, 20], ...same(6), [42, 4, at]]), name); put(out, head(30, [[0, 4, 0x04034B50], ...same(4)]), name, data); at += 30 + name.length + data.length;
+  }
+  const size = list.reduce((n, p) => n + p.length, 0), count = Object.keys(files).length, all = [...out, ...list, head(22, [[0, 4, 0x06054B50], [8, 2, count], [10, 2, count], [12, 4, size], [16, 4, at]])], whole = new Uint8Array(at + size + 22);
+  let pos = 0; for (const p of all) { whole.set(p, pos); pos += p.length; } return whole;
+}
+/** parts = ข้อความทุกไฟล์ใน .llsp3 (program.json) ; คืนไฟล์ .llsp3 */
+const buildProgram = parts => zipFiles(Object.fromEntries(Object.entries(parts).map(([name, body]) => [name, typeof body === 'string' ? body : zipFiles(body)])));
+const say = text => { const p = document.getElementById('say'); p.textContent = text; p.hidden = !text; }, OPEN = 'เปิดในแอป SPIKE: หน้าแรก กด Open Project แล้วเลือกไฟล์';
+let saver, parts;                                            // ตัวช่วยโหลดไฟล์ของ claude.ai กับข้อมูลโปรแกรม
+const ready = live || location.protocol === 'file:' ? null : Promise.all([self.claude?.use('downloads') ?? null, fetch('program.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })]).then(([s, p]) => { saver = s; parts = p; }).catch(e => { console.error(e); saver = null; });
+document.getElementById('load').onclick = async () => {
+  if (!ready) { const a = document.createElement('a'); a.href = 'robot.llsp3'; a.download = 'หุ่นกู้ภัย.llsp3'; a.click(); count('load'); say('ได้ไฟล์ หุ่นกู้ภัย.llsp3 ' + OPEN); return; }
+  if (saver === undefined) { say('กำลังเตรียมไฟล์'); await ready; }
+  if (!saver) { say('เปิดแบบนี้โหลดไฟล์ไม่ได้ ลองล็อกอิน claude.ai หรือขอไฟล์ หุ่นกู้ภัย.llsp3 จากคนที่ส่งลิงก์ให้'); return; }
+  try { await saver.save({ filename: 'หุ่นกู้ภัย.zip', data: zipFiles({ 'หุ่นกู้ภัย.llsp3': buildProgram(parts) }) }); say('ได้ไฟล์ zip แล้ว แตกไฟล์ก่อน จะได้ หุ่นกู้ภัย.llsp3 ' + OPEN); }
+  catch (e) { say(e.code === 'declined' ? '' : e.code === 'rate_limited' ? 'รอสักครู่ แล้วกดใหม่' : 'โหลดไม่สำเร็จ ลองเปิดหน้านี้ในเบราว์เซอร์บนคอม'); }
+};
+addEventListener('hashchange', show); count('view'); show();
+}
+</script></body></html>
