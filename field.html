@@ -4415,17 +4415,55 @@ const SLOT_Z = 88, STACK_Z = 104.1, CUBE = 20;              // ความส�
 const FLAG_FROM = 180, FLAG_FULL = 194, FLAG_LIFT = 88;     // ถาดหมุนช่วงท้ายดันธงขึ้น
 const CUBE_PAINT = { red: '#d8323a', green: '#2f9e4c', blue: '#2f62d9', yellow: '#f5c518' };
 
-/** รูปทรงชิ้นส่วนตามแบบ เจาะรูเฉพาะรูที่เห็นจากด้านหน้าแผ่น */
+const CUT = { curveSegments: 6 };                          // ความละเอียดรู คู่มือต่อเปลี่ยนเป็นละเอียดกว่า
+const ARM = [2.35, 0.9];                                    // กากบาทของเพลา: ครึ่งยาว ครึ่งกว้าง (มม.)
+const circle = (x, y, r) => Array.from({ length: CUT.curveSegments * 2 }, (_, i, a = i * Math.PI / CUT.curveSegments) => [x + r * Math.cos(a), y + r * Math.sin(a)]);
+const block = (x, y, w, h) => [[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2]];
+const trace = (path, points) => { points.forEach(([x, y], i) => i ? path.lineTo(x, y) : path.moveTo(x, y)); return path; };
+const cross = (x, y, [l, w] = [ARM[0] + 0.1, ARM[1] + 0.1]) => [[l, -w], [l, w], [w, w], [w, l], [-w, l], [-w, w], [-l, w], [-l, -w], [-w, -w], [-w, -l], [w, -l], [w, -w]].map(([a, b]) => [x + a, y + b]);
+/** เจาะผิวเรียบด้านหนึ่งของชิ้น: axis 0 1 2 = x y z, side = ผิวหันไปทางไหน, at = ผิวอยู่ตรงไหน, cuts = ขอบรูแต่ละรูในพิกัดสองแกนที่เหลือ, deep = ลึกเท่าไร, through = ทะลุ ไม่มีก้น */
+function drill(solid, axis, side, at, cuts, deep, through) {
+  const g = solid.index ? solid.toNonIndexed() : solid, P = g.attributes.position.array, N = g.attributes.normal.array, pos = [], nor = [], old = [], [a, b] = [[1, 2], [0, 2], [0, 1]][axis];
+  for (let i = 0; i < P.length; i += 9) {
+    const flat = [0, 3, 6].every(k => Math.abs(P[i + k + axis] - at) < 1e-3) && N[i + axis] * side > 0.9;
+    if (flat) for (const k of [0, 3, 6]) old.push([P[i + k + a], P[i + k + b]]); else for (let k = 0; k < 9; k++) { pos.push(P[i + k]); nor.push(N[i + k]); }
+  }
+  if (!old.length) throw new Error(`ไม่มีผิวให้เจาะ แกน ${axis} ที่ ${at}`);
+  const put = (corners, normals) => { const [p, q, r] = corners, u = q.map((v, k) => v - p[k]), w = r.map((v, k) => v - p[k]), n = normals[0], facing = (u[1] * w[2] - u[2] * w[1]) * n[0] + (u[2] * w[0] - u[0] * w[2]) * n[1] + (u[0] * w[1] - u[1] * w[0]) * n[2]; for (const k of facing > 0 ? [0, 1, 2] : [0, 2, 1]) { pos.push(...corners[k]); nor.push(...normals[k]); } };
+  const spot = ([x, y], depth) => { const v = [0, 0, 0]; v[a] = x; v[b] = y; v[axis] = at - side * depth; return v; }, out = [0, 0, 0]; out[axis] = side;
+  const sheet = (outline, holes, depth) => {                 // แผ่นเรียบมีรู ยืมตัวแบ่งสามเหลี่ยมของ ExtrudeGeometry
+    const shape = trace(new THREE.Shape(), outline); shape.holes = holes.map(h => trace(new THREE.Path(), h));
+    let e = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false }); if (e.index) e = e.toNonIndexed(); const q = e.attributes.position.array;
+    for (let i = 0; i < q.length; i += 9) if (q[i + 2] === 0 && q[i + 5] === 0 && q[i + 8] === 0) put([0, 3, 6].map(k => spot([q[i + k], q[i + k + 1]], depth)), [out, out, out]);
+  };
+  // ขอบนอกของผิวเดิม เรียงรอบจุดกลาง (ผิวที่เจาะเป็นรูปนูนทุกอัน)
+  const seen = [...new Map(old.map(p => [p.map(v => v.toFixed(3)).join(), p])).values()], mid = [0, 1].map(k => seen.reduce((sum, p) => sum + p[k], 0) / seen.length), rim = seen.sort((p, q) => Math.atan2(p[1] - mid[1], p[0] - mid[0]) - Math.atan2(q[1] - mid[1], q[0] - mid[0]));
+  sheet(rim, cuts, 0);
+  if (deep) for (const cut of cuts) {
+    const heart = [0, 1].map(k => cut.reduce((sum, p) => sum + p[k], 0) / cut.length), smooth = cut.length > 4;
+    cut.forEach((p, i) => {
+      const q = cut[(i + 1) % cut.length], edge = [q[1] - p[1], p[0] - q[0]], toward = (v, w) => { const n = [0, 0, 0], l = Math.hypot(...w); n[a] = w[0] / l; n[b] = w[1] / l; return n; };
+      const wall = edge[0] * (heart[0] - p[0]) + edge[1] * (heart[1] - p[1]) > 0 ? edge : edge.map(v => -v), np = toward(p, smooth ? [heart[0] - p[0], heart[1] - p[1]] : wall), nq = toward(q, smooth ? [heart[0] - q[0], heart[1] - q[1]] : wall);
+      put([spot(p, 0), spot(q, 0), spot(q, deep)], [np, nq, nq]); put([spot(p, 0), spot(q, deep), spot(p, deep)], [np, nq, np]);
+    });
+    if (!through) sheet(cut, [], deep);
+  }
+  const made = new THREE.BufferGeometry(); made.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3)); made.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3)); return made;
+}
+
+/** รูปทรงชิ้นส่วนตามแบบ รูทุกรูตรงกับรายการรูใน tools/make_model.py (ตรวจด้วย sim/test_holes.js) */
 function partShape(kind) {
   const row = n => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) * 8, 0]);
   const shape = new THREE.Shape(), holes = l => l.forEach(([x, y, r = PIN]) => { const h = new THREE.Path(); h.absarc(x, y, r, 0, Math.PI * 2, true); shape.holes.push(h); });
+  const plus = l => l.forEach(([x, y]) => shape.holes.push(trace(new THREE.Path(), cross(x, y))));   // รูกากบาทของเพลา
+  const pegs = l => l.map(([x, y, r = PIN]) => circle(x, y, r));
   const slot = (a, b) => { shape.absarc(a, 0, BEAM / 2, Math.PI / 2, Math.PI * 1.5); shape.absarc(b, 0, BEAM / 2, -Math.PI / 2, Math.PI / 2); };
   const rect = (w, h, r) => { shape.moveTo(-w + r, -h); shape.lineTo(w - r, -h); shape.quadraticCurveTo(w, -h, w, -h + r); shape.lineTo(w, h - r); shape.quadraticCurveTo(w, h, w - r, h); shape.lineTo(-w + r, h); shape.quadraticCurveTo(-w, h, -w, h - r); shape.lineTo(-w, -h + r); shape.quadraticCurveTo(-w, -h, -w + r, -h); };
   const solid = (deep, from) => { const g = new THREE.ExtrudeGeometry(shape, { depth: deep, bevelEnabled: false, curveSegments: 6 }); g.translate(0, 0, from); return g; };
   const rod = (length, r, along) => { const g = new THREE.CylinderGeometry(r, r, length, 10); along === 'x' ? g.rotateZ(Math.PI / 2) : g.rotateX(Math.PI / 2); return g; };
   const box = (w, h, d, x, y, z) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); return g; };
   const size = Number(kind.split('_')[1]), plate = [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8]], c = BEAM / 2;
-  if (kind === 'beam_2x') { slot(0, 8); holes([[0, 0], [8, 0]]); return solid(BEAM, -c); }
+  if (kind === 'beam_2x') { slot(0, 8); plus([[0, 0]]); holes([[8, 0]]); return solid(BEAM, -c); }
   if (/^beam_\d+$/.test(kind)) { const l = row(size); slot(l[0][0], l.at(-1)[0]); holes(l); return solid(BEAM, -c); }
   if (kind === 'beam_L35') {
     shape.moveTo(c, c); shape.lineTo(32, c); shape.absarc(32, 0, c, Math.PI / 2, -Math.PI / 2, true); shape.lineTo(0, -c); shape.absarc(0, 0, c, -Math.PI / 2, -Math.PI, true); shape.lineTo(-c, 16); shape.absarc(0, 16, c, Math.PI, 0, true);
@@ -4434,23 +4472,31 @@ function partShape(kind) {
   if (kind === 'beam_4x4') {                                 // มุมงอ 53.13 องศา
     const a = -53.13 * RAD, u = [Math.cos(a), Math.sin(a)], n = [-u[1] * c, u[0] * c], end = [u[0] * 24, u[1] * 24], q = c * Math.tan(26.565 * RAD);
     shape.absarc(-24, 0, c, Math.PI / 2, Math.PI * 1.5); shape.lineTo(-q, -c); shape.lineTo(end[0] - n[0], end[1] - n[1]); shape.absarc(end[0], end[1], c, a - Math.PI / 2, a + Math.PI / 2); shape.lineTo(n[0], n[1]); shape.absarc(0, 0, c, a + Math.PI / 2, Math.PI / 2);
-    holes([-24, -16, -8, 0].map(x => [x, 0]).concat([8, 16, 24].map(k => [u[0] * k, u[1] * k]))); return solid(BEAM, -c);
+    holes([-16, -8, 0].map(x => [x, 0]).concat([8, 16].map(k => [u[0] * k, u[1] * k]))); plus([[-24, 0], end]); return solid(BEAM, -c);
   }
-  if (kind.startsWith('biscuit')) { rect(11.9, 11.9, 1); holes(plate); return solid(BEAM, -c); }
+  if (kind.startsWith('biscuit')) { rect(11.9, 11.9, 1); holes(plate); return [1, -1].reduce((g, s) => drill(g, 0, s, s * 11.9, pegs([[8, 0], [-8, 0]]), 7.9), solid(BEAM, -c)); }
   if (kind === 'frame_11x15') {
     rect(59.9, 43.9, 1); const w = new THREE.Path(); w.moveTo(-52.1, -36.1); w.lineTo(-52.1, 36.1); w.lineTo(52.1, 36.1); w.lineTo(52.1, -36.1); w.lineTo(-52.1, -36.1); shape.holes.push(w);
-    for (const y of [-40, 40]) holes([-56, -40, -24, -8, 8, 24, 40, 56].map(x => [x, y])); for (const x of [-56, 56]) holes([-24, -8, 8, 24].map(y => [x, y])); return solid(BEAM, -c);
+    for (const y of [-40, 40]) holes([-56, -40, -24, -8, 8, 24, 40, 56].map(x => [x, y])); for (const x of [-56, 56]) holes([-24, -8, 8, 24].map(y => [x, y]));
+    const long = pegs([-48, -32, -16, 0, 16, 32, 48].map(x => [x, 0])), short = pegs([-32, -16, 0, 16, 32].map(y => [y, 0]));   // รูนอนด้านข้าง สลับกับรูตั้ง ทะลุถึงช่องกลาง
+    return [1, -1].reduce((g, s) => drill(drill(drill(drill(g, 1, s, s * 43.9, long, BEAM, true), 1, -s, s * 36.1, long, 0), 0, s, s * 59.9, short, BEAM, true), 0, -s, s * 52.1, short, 0), solid(BEAM, -c));
   }
-  if (kind === 'hub') { rect(44, 28, 3); return solid(32, 0); }
-  if (kind === 'sensor') { rect(11.9, 11.9, 2); return solid(23.9, 0); }
-  if (kind === 'wheel') { shape.absarc(0, 0, 28, 0, Math.PI * 2); holes([[15.5, 0, 6.5], [-15.5, 0, 6.5], [0, 15.5, 6.5], [0, -15.5, 6.5], [0, 0]]); const g = new THREE.ExtrudeGeometry(shape, { depth: 14, bevelEnabled: false, curveSegments: 20 }); g.translate(0, 0, -7); return g; }
+  if (kind === 'hub') { 
+    rect(44, 28, 3); const feet = pegs([-40, 40].flatMap(x => [-24, -8, 8, 24].map(y => [x, y])).concat([-24, 24].flatMap(x => [[x, -24], [x, 24]]))), ports = [-16, 0, 16].map(x => block(x, 20, 12, 7));
+    return [1, -1].reduce((g, s) => drill(g, 1, s, s * 28, ports, 9), drill(solid(32, 0), 2, -1, 0, feet, 8));
+  }
+  if (kind === 'sensor') { 
+    rect(11.9, 11.9, 1); const body = drill(drill(solid(23.9, 0), 2, 1, 23.9, pegs([[8, 0], [-8, 0]]), 8), 2, -1, 0, pegs([[0, 0, 7]]), 1);   // เลนส์อยู่ด้านล่าง
+    return [1, -1].reduce((g, s) => drill(g, 0, s, s * 11.9, pegs([[8, 20], [-8, 20]]), 7.9), body);
+  }
+  if (kind === 'wheel') { shape.absarc(0, 0, 28, 0, Math.PI * 2); holes([[15.5, 0, 6.5], [-15.5, 0, 6.5], [0, 15.5, 6.5], [0, -15.5, 6.5]]); plus([[0, 0]]); const g = new THREE.ExtrudeGeometry(shape, { depth: 14, bevelEnabled: false, curveSegments: 20 }); g.translate(0, 0, -7); return g; }
   if (kind === 'motor_disc') { shape.absarc(0, 0, 11.6, 0, Math.PI * 2); holes(plate); return solid(5.8, 14.1); }
-  if (kind === 'motor_m') return box(31.6, 23.6, 25.9, 4.2, 0, 0.95);
-  if (kind === 'motor_back') return box(40, 23.6, 23.6, 40, 0, 0);
+  if (kind === 'motor_m') return [1, -1].reduce((g, s) => drill(g, 1, s, s * 11.8, pegs([[-8, -8], [-8, 8], [8, -8], [8, 8]]), 7.9), drill(box(31.6, 23.6, 25.9, 4.2, 0, 0.95), 2, -1, -12, pegs([[0, 8], [0, -8], [-8, 0]]), 8));
+  if (kind === 'motor_back') return [1, -1].reduce((g, s) => drill(g, 1, s, s * 11.8, pegs([[56, -8], [56, 8]]), 7.9), drill(box(40, 23.6, 23.6, 40, 0, 0), 2, -1, -11.8, pegs([[56, 0]]), 8));
   if (kind === 'motor_cable') return box(7, 8, 2, 63.5, 0, 0);
-  if (kind === 'bush') { shape.absarc(0, 0, 3.8, 0, Math.PI * 2); holes([[0, 0]]); return solid(BEAM, -c); }
+  if (kind === 'bush') { shape.absarc(0, 0, 3.8, 0, Math.PI * 2); plus([[0, 0]]); return solid(BEAM, -c); }
   if (kind.startsWith('pin_')) return rod(size * 8 - 0.2, 2.35, 'z');
-  return rod(size * 8, 2.35, 'x');
+  trace(shape, cross(0, 0, ARM)); const axle = solid(size * 8, -size * 4); axle.rotateY(Math.PI / 2); return axle;
 }
 
 class FieldScene {
@@ -4693,9 +4739,14 @@ function panel() {
 }
 const readable = () => Object.values(project.targets.flatMap(t => Object.values(t.variables || {}))).some(v => v[0] === 'หมายเลขตอนเปิดโปรแกรม');
 function setField() { field = makeField(number(), level()); $('number').value = number(); match = null; running = false; trail = []; logged = 0; $('log').replaceChildren(); $('say').textContent = `สนาม ${number()} พร้อมแล้ว กดเริ่มแข่ง`; idle = new Robot(field, 1, 0); paintGround(); draw(); drawMap(); panel(); $('go').textContent = 'เริ่มแข่ง'; }
+/** เดินเครื่องจนโปรแกรมพร้อม แล้วกดปุ่มซ้าย กดก่อนพร้อมหุ่นจะไม่วิ่ง (โปรแกรมเราวัดพื้นก่อนราว 2.7 วินาที) */
+function launch(m) {
+  const waits = readable(); for (let n = 0; n < (waits ? 4000 : 200) && !(waits && m.robot.screen === '8'); n++) m.step();
+  m.step(); m.press('left');
+}
 function begin(race) {
   setField(); match = new Match(project, field, { seed: Math.floor(Math.random() * 1e6), run: race ? 8 : 0 });
-  if (race) { if (readable()) for (let n = 0; n < 4000 && match.robot.screen !== '8'; n++) match.step(); else for (let n = 0; n < 200; n++) match.step(); match.step(); match.press('left'); }
+  if (race) launch(match);
   running = true; owed = 0; $('go').textContent = 'เริ่มใหม่'; panel();
 }
 function frame(now) {
@@ -4725,8 +4776,8 @@ addEventListener('dragover', e => { e.preventDefault(); $('drop').className = 'o
 $('many').onclick = async () => {
   const mine = ++batch, lv = level(), got = []; $('many').disabled = true; $('bars').innerHTML = ''; let ends = performance.now() + 40;
   for (let n = 1; n <= 20 && mine === batch; n++) {
-    const m = new Match(project, makeField(n, lv), { seed: n, run: 8 });
-    for (let k = 0; !m.over; k++) { if (m.begun === null && (m.robot.screen === '8' || m.robot.t > 2)) { m.step(); m.press('left'); } m.step(); if (k % 400 === 0 && performance.now() > ends) { await new Promise(r => setTimeout(r)); ends = performance.now() + 40; } }
+    const m = new Match(project, makeField(n, lv), { seed: n, run: 8 }); launch(m);
+    for (let k = 0; !m.over; k++) { m.step(); if (k % 400 === 0 && performance.now() > ends) { await new Promise(r => setTimeout(r)); ends = performance.now() + 40; } }
     got.push(m.score); const i = document.createElement('i'); i.style.height = `${Math.max(3, m.score)}%`; i.className = m.score < 100 ? 'low' : ''; i.title = `สนาม ${n}: ${m.score} คะแนน`; $('bars').append(i);
     const miss = got.map((s, j) => s < 100 ? j + 1 : 0).filter(Boolean); $('batch').textContent = `${n}/20 สนาม เฉลี่ย ${(got.reduce((a, b) => a + b) / n).toFixed(0)} คะแนน` + (miss.length ? ` ไม่เต็ม: สนาม ${miss.join(', ')}` : ' เต็มทุกสนาม');
   }
