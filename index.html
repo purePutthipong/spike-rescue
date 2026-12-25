@@ -54,12 +54,13 @@ function zipFiles(files) {
 const buildProgram = parts => zipFiles(Object.fromEntries(Object.entries(parts).map(([name, body]) => [name, typeof body === 'string' ? body : zipFiles(body)])));
 const say = text => { const p = document.getElementById('say'); p.textContent = text; p.hidden = !text; }, GOT = 'ได้ไฟล์ zip แล้ว แตกไฟล์ก่อน ข้างในมีคู่มือต่อ PDF ไว้ปริ้น A4 กับโปรแกรม หุ่นกู้ภัย.llsp3 เปิดในแอป SPIKE: หน้าแรก กด Open Project แล้วเลือกไฟล์';
 let saver, parts, manual;                                            // ตัวช่วยโหลดไฟล์ของ claude.ai กับข้อมูลโปรแกรม
-const ready = live || location.protocol === 'file:' ? null : Promise.all([self.claude?.use('downloads') ?? null, fetch('program.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }), fetch('manual.pdf').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })]).then(([s, p, m]) => { saver = s; parts = p; manual = new Uint8Array(m); }).catch(e => { console.error(e); saver = null; });
+const ready = live || location.protocol === 'file:' ? null : Promise.all([self.claude?.use('downloads') ?? null, fetch('program.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })]).then(([s, p]) => { saver = s; parts = p; }).catch(e => { console.error(e); saver = null; });
 document.getElementById('load').onclick = async () => {
-  if (!ready) { if (location.protocol === 'file:') { say('ไฟล์อยู่ในโฟลเดอร์เดียวกับหน้านี้แล้ว: robot.llsp3 คือโปรแกรม manual.pdf คือคู่มือไว้ปริ้น'); return; } const a = document.createElement("a"); a.href = "kit.zip"; a.download = 'หุ่นกู้ภัย.zip'; a.click(); count('load'); say(GOT); return; }
+  if (!ready) { if (location.protocol === 'file:') { say('ไฟล์อยู่ในโฟลเดอร์เดียวกับหน้านี้แล้ว: robot.llsp3 คือโปรแกรม manual.pdf คือคู่มือไว้ปริ้น'); return; } const a = document.createElement('a'); a.href = 'kit.zip'; a.download = 'หุ่นกู้ภัย.zip'; a.click(); count('load'); say(GOT); return; }
   if (saver === undefined) { say('กำลังเตรียมไฟล์'); await ready; }
   if (!saver) { say('เปิดแบบนี้โหลดไฟล์ไม่ได้ ลองล็อกอิน claude.ai หรือขอไฟล์ หุ่นกู้ภัย.llsp3 จากคนที่ส่งลิงก์ให้'); return; }
-  try { await saver.save({ filename: 'หุ่นกู้ภัย.zip', data: zipFiles({ 'หุ่นกู้ภัย.llsp3': buildProgram(parts), 'คู่มือต่อ สำหรับปริ้น.pdf': manual }) }); say(GOT); }
+  try { if (!manual) { say('กำลังเตรียมไฟล์'); const r = await fetch('manual.pdf'); if (!r.ok) throw new Error(r.status); manual = new Uint8Array(await r.arrayBuffer()); }   // 9 MB โหลดเฉพาะคนที่กด
+    await saver.save({ filename: 'หุ่นกู้ภัย.zip', data: zipFiles({ 'หุ่นกู้ภัย.llsp3': buildProgram(parts), 'คู่มือต่อ สำหรับปริ้น.pdf': manual }) }); say(GOT); }
   catch (e) { say(e.code === 'declined' ? '' : e.code === 'rate_limited' ? 'รอสักครู่ แล้วกดใหม่' : 'โหลดไม่สำเร็จ ลองเปิดหน้านี้ในเบราว์เซอร์บนคอม'); }
 };
 addEventListener('hashchange', show); count('view'); show();
