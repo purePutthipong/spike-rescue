@@ -17,15 +17,21 @@ p{margin:0;padding:8px 12px;color:#fff;font-size:15px}
 </style></head><body>
 <nav aria-label="หน้า"><a href="#play">ลองวิ่ง</a><a href="#program">ดูโปรแกรม</a><a href="#build">คู่มือต่อ</a><button id="load" type="button">โหลดโปรแกรมและคู่มือ</button></nav>
 <p id="say" role="status" hidden></p>
-<p id="about" hidden>ทำเองโดยแฟนเลโก้ ไม่ใช่ของ LEGO Group หน้านี้นับจำนวนคนเปิด แต่ไม่เก็บชื่อหรือข้อมูลส่วนตัว</p>
+<p id="about" hidden>ทำเองโดยแฟนเลโก้ ไม่ใช่ของ LEGO Group หน้านี้นับจำนวนคนเปิดและดูว่ามาจากลิงก์ไหน แต่ไม่เก็บชื่อหรือข้อมูลส่วนตัว</p>
 <script>
 {
 const PAGES = { play: ['field.html', 'ลองวิ่ง'], program: ['program.html', 'ดูโปรแกรม'], build: ['manual.html', 'คู่มือต่อ'] }, frames = {};
-// ตัวนับคนดู ทำงานเฉพาะบนเว็บจริง (โค้ดฝั่งรับอยู่ counter/) ส่งแค่รหัสสุ่มกับชื่อปุ่ม
+// ตัวนับคนดู ทำงานเฉพาะบนเว็บจริง (โค้ดฝั่งรับอยู่ counter/) ส่งแค่รหัสสุ่ม ชื่อปุ่ม กับชื่อที่มา
 const SITE = 'pureputthipong.github.io', COUNTER = 'https://spike-rescue.pureputthipong.workers.dev/', live = location.hostname === SITE;
 const code = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join(''), sid = live && code(); let vid, read = 0, told = 0;
 if (live) { try { vid = localStorage.getItem('spike-visitor'); } catch { /* เบราว์เซอร์ห้ามเก็บ */ } if (!/^[a-f0-9]{12}$/.test(vid ?? '')) { vid = code(); try { localStorage.setItem('spike-visitor', vid); } catch { /* นับเป็นคนใหม่ทุกครั้ง */ } } document.getElementById('about').hidden = false; }
-const count = (t, n) => { if (live) navigator.sendBeacon(COUNTER, JSON.stringify({ t, vid, sid, n })); };
+// ที่มา: ลิงก์ที่ลงท้าย ?from=line ก่อน ไม่มีค่อยดูว่ากดมาจากเว็บไหน ; ?me=1 = เครื่องเราเอง ไม่ต้องนับ
+const FROM = ['line', 'ig', 'tiktok', 'fb', 'nong'], SITES = [[/(^|\.)line\.me$/, 'line'], [/(^|\.)instagram\.com$/, 'ig'], [/(^|\.)tiktok\.com$/, 'tiktok'], [/(^|\.)facebook\.com$/, 'fb'], [/(^|\.)(google|bing|duckduckgo)\./, 'search'], [/(^|\.)github\.com$/, 'github']];
+const source = asked => { if (FROM.includes(asked)) return asked; let host; try { host = new URL(document.referrer).hostname; } catch { return; } if (host !== SITE) return SITES.find(([known]) => known.test(host))?.[1] ?? 'web'; };
+const query = new URLSearchParams(location.search), from = live ? source(query.get('from')) : undefined; let mine = false, marked = false;
+if (live) { if (query.get('me') === '1') { mine = true; try { localStorage.setItem('spike-mine', '1'); marked = true; } catch { /* จำไม่ได้ */ } } else try { mine = localStorage.getItem('spike-mine') === '1'; } catch { /* นับตามปกติ */ } }
+if (live && (query.has('me') || query.has('from'))) history.replaceState(null, '', location.pathname + location.hash);   // คนที่ก๊อปลิงก์ไปแชร์ต่อจะได้ไม่ติดที่มาของเรา
+const send = (t, n) => navigator.sendBeacon(COUNTER, JSON.stringify({ t, vid, sid, n, s: from })), count = (t, n) => { if (live && !mine) send(t, n); };
 const listen = (name, page) => {                             // ฟังปุ่มในหน้าย่อย
   if (name === 'play') { page.getElementById('go').addEventListener('click', () => count('play')); page.getElementById('file').addEventListener('change', () => count('own')); page.addEventListener('drop', () => count('own')); }
   if (name === 'build') { const see = () => { read = Math.max(read, Number(page.getElementById('number').textContent) || 0); }; see(); new MutationObserver(see).observe(page.getElementById('number'), { childList: true, characterData: true, subtree: true }); }
@@ -63,6 +69,6 @@ document.getElementById('load').onclick = async () => {
     await saver.save({ filename: 'หุ่นกู้ภัย.zip', data: zipFiles({ 'หุ่นกู้ภัย.llsp3': buildProgram(parts), 'คู่มือต่อ สำหรับปริ้น.pdf': manual }) }); say(GOT); }
   catch (e) { say(e.code === 'declined' ? '' : e.code === 'rate_limited' ? 'รอสักครู่ แล้วกดใหม่' : 'โหลดไม่สำเร็จ ลองเปิดหน้านี้ในเบราว์เซอร์บนคอม'); }
 };
-addEventListener('hashchange', show); count('view'); show();
+addEventListener('hashchange', show); if (live && query.get('me') === '1') { send('mine'); say(marked ? 'เบราว์เซอร์นี้จะไม่ถูกนับแล้ว' : 'เบราว์เซอร์นี้จำค่าไม่ได้ ครั้งหน้าจะยังถูกนับ'); } count('view'); show();
 }
 </script></body></html>
